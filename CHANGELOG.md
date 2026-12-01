@@ -7,6 +7,26 @@ each version.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
+Maintenance release: dependency updates only, no change in behaviour.
+
+### Changed
+
+- Since 0.1.0 (merged Dependabot updates): container base image Python 3.14 → 3.15
+  (`python:3.15-slim-trixie`), starlette 1.9.0 → 1.10.0, opentelemetry-api 1.45.1 →
+  1.45.2; GitHub Actions, devcontainer and dev-dependency updates.
+- Dev dependencies: ruff 0.17.4 → 0.17.5, pytest-asyncio 1.4.1.post1 → 1.5.0, types-pyyaml
+  stubs.
+- Devcontainer: `devcontainers/python` and `linuxserver/grocy` 4.7.1 image digests updated.
+- Dependabot now runs on Monday mornings (America/Chicago), before the weekly maintenance
+  run that folds its updates into one pull request.
+
+### Security
+
+- `pip-audit` of the locked dependencies: no known vulnerabilities. No open Dependabot
+  alerts.
+
 ## [0.1.0] - 2026-10-20
 
 ### Added
@@ -30,5 +50,6 @@ each version.
 - `GET /healthz` (and `?deep=1`, which checks Grocy's version), a JSON audit line per tool
   call on stdout, and a hardened container image (non-root, read-only root filesystem).
 
-[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/HappyCynic/pv-grocy/releases/tag/v0.1.0
