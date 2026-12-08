@@ -52,13 +52,18 @@ fails before anything is sent.
 `workflow_stock_intake_apply`, `workflow_shopping_reconcile_apply`, `print_label`,
 `print_shopping_list`.
 
-**full** (8 more): what cannot be undone, or reaches past the household UI.
+**full** (10 more): what cannot be undone, or reaches past the household UI.
 `shopping_list_clear`, `task_delete`, `entity_create`, `entity_update`, `entity_delete`,
-`file_upload`, `file_delete`, `calendar_sharing_link`.
+`file_upload`, `file_delete`, `calendar_sharing_link`, `stock_entry_update`,
+`stock_entries_bulk_update`.
 
 The sharing link is a read, but it is a credential (anyone with it can read the calendar
 without logging in), so it is `full` only and, like the other `full` tools, exists only when
 the switch is on.
+
+The two stock entry edits (due date and note, one entry or a batch) are full only: after an
+edit Grocy merges the entry with any other entry of the product that has become identical to
+it, and such an edit cannot be undone. Edits that do not merge can be undone with stock_undo.
 
 ### Entities
 

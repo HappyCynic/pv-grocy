@@ -72,6 +72,7 @@ async def test_every_read_tool_works(live: Harness) -> None:
         ("stock_product", {"product": p["product_id"]}),
         ("stock_product", {"product": p["name"].upper()}),
         ("stock_entries", {"product": p["product_id"]}),
+        ("stock_entries", {"due_from": "2000-01-01", "due_to": "2999-12-30", "limit": 5}),
         ("stock_search", {"query": p["name"][:3]}),
         ("stock_journal", {"limit": 5}),
         ("shopping_list_view", {}),
@@ -116,6 +117,26 @@ async def test_stock_round_trip_with_undo(live: Harness) -> None:
     assert (await h.call("stock_product", product=p["product_id"]))["amount"] == before
     assert "already undone" in await h.error("stock_undo", transaction_id=added["transaction_id"])
     assert "Grocy:" in await h.error("stock_consume", product=p["product_id"], amount=999_999)
+    # Entry edits: a unique note keeps the entry from merging, so the edit can be undone.
+    entry = (await h.call("stock_entries", as_="reader", product=p["product_id"]))["entries"][0]
+    note = f"pv-grocy live {uuid.uuid4().hex[:8]}"
+    edited = await h.call("stock_entry_update", entry_id=entry["id"], note=note)
+    assert edited["undoable"] and edited["merged_into"] is None
+    assert (
+        edited["after"]["note"] == note and edited["unchanged_fields"]["amount"] == entry["amount"]
+    )
+    await h.call("stock_undo", transaction_id=edited["transaction_id"])
+    back = (await h.call("stock_entries", as_="reader", product=p["product_id"]))["entries"]
+    assert next(e for e in back if e["id"] == entry["id"]) == entry
+    preview = await h.call(
+        "stock_entries_bulk_update",
+        updates=[{"entry_id": entry["id"], "best_before_date": "never"}],
+        dry_run=True,
+    )
+    assert preview["items"][0]["status"] in ("would_change", "would_merge", "unchanged")
+    assert "no stock entry" in await h.error(
+        "stock_entry_update", entry_id=999_999, best_before_date="never"
+    )
 
 
 async def test_shopping_recipe_meal_plan_chore_task_battery(live: Harness) -> None:

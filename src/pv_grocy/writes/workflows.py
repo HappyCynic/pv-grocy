@@ -20,6 +20,11 @@ STOP_NOTE = (
     "Items are applied in order; on the first failure it stops and reports what was applied, "
     "what failed and what was not tried, so nothing is applied twice."
 )
+DUE_DEFAULT_NOTE = (
+    "Without `best_before_date`, Grocy books today plus the product's "
+    "`default_best_before_days` (0 means today, -1 means never); stock_entry_update changes "
+    "the due date of stock already booked."
+)
 
 
 class IntakeItem(BaseModel):
@@ -44,7 +49,7 @@ class ReconcileAction(BaseModel):
         return self
 
 
-def _stopped(done: list[dict[str, Any]], n: int, total: int, exc: Exception) -> PartialWrite:
+def stopped(done: list[dict[str, Any]], n: int, total: int, exc: Exception) -> PartialWrite:
     state = "may or may not have been applied" if isinstance(exc, WriteOutcomeUnknown) else "failed"
     rest = f"; items {n + 1} to {total - 1} were not tried" if n + 1 < total else ""
     return PartialWrite(
@@ -56,6 +61,8 @@ def _stopped(done: list[dict[str, Any]], n: int, total: int, exc: Exception) -> 
     f"Add confirmed items to stock, at most {BATCH_MAX}: the `apply_items` of "
     "workflow_stock_intake_preview after the user confirmed them. Takes product ids only. "
     "Each item is one stock booking with its own transaction_id (stock_undo reverts one). "
+    + DUE_DEFAULT_NOTE
+    + " "
     + STOP_NOTE
     + " "
     + WRITE_NOTE,
@@ -79,7 +86,7 @@ async def workflow_stock_intake_apply(
         try:
             rows = await writer().post(f"/stock/products/{i.product_id}/add", body)
         except (GrocyRejected, WriteOutcomeUnknown, ToolInputError) as exc:
-            raise _stopped(done, n, len(items), exc) from exc
+            raise stopped(done, n, len(items), exc) from exc
         tx = sorted({r.get("transaction_id") for r in rows or [] if r.get("transaction_id")})
         done.append(
             {
@@ -111,6 +118,6 @@ async def workflow_shopping_reconcile_apply(
             else:
                 await writer().put(f"/objects/shopping_list/{a.item_id}", {"amount": a.amount})
         except (GrocyRejected, WriteOutcomeUnknown, ToolInputError) as exc:
-            raise _stopped(done, n, len(actions), exc) from exc
+            raise stopped(done, n, len(actions), exc) from exc
         done.append(a.model_dump(exclude_none=True))
     return {"applied": done}

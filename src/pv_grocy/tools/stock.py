@@ -15,6 +15,7 @@ from ..tooling import (
     LIMIT_DEFAULT,
     LIMIT_MAX,
     PAGING_NOTE,
+    Date,
     Limit,
     Offset,
     ToolGroup,
@@ -23,6 +24,7 @@ from ..tooling import (
     paged,
     pick,
     ref_field,
+    require,
 )
 
 TOOLS = ToolGroup()
@@ -30,6 +32,7 @@ TOOLS = ToolGroup()
 DUE_DAYS_MAX = 365
 JOURNAL_LIMIT_DEFAULT = 25
 SEARCH_LIMIT_DEFAULT = 20
+NEVER = "2999-12-31"  # Grocy's due date for stock that never expires
 TRANSACTION_ID = Field(pattern=r"^[0-9a-f]{6,32}$", description="transaction_id from the journal")
 
 
@@ -151,24 +154,69 @@ async def stock_product(
 
 
 @TOOLS.read(
-    "A product's individual stock entries (one per purchase), oldest due first: entry id, "
-    "amount, due date, purchase date, location, opened, price and note. Entry ids are for "
-    f"print_label. At most {LIMIT_DEFAULT} per page by default. " + PAGING_NOTE
+    "Individual stock entries (one per purchase), oldest due first: entry id, product id and "
+    "name, stock unit, amount, due date, purchase date, location, opened, price and note. "
+    "With `product`, that product's entries; without it, the entries of every product (for "
+    "an audit of due dates). Filter by `location` and by due date with `due_from` and "
+    f"`due_to` (inclusive). Never-expiring entries are due {NEVER}, so `due_to` leaves them "
+    "out. Entry ids are for stock_entry_update, stock_entries_bulk_update and print_label. "
+    f"At most {LIMIT_DEFAULT} per page by default ({LIMIT_MAX} with `limit`). " + PAGING_NOTE
 )
 async def stock_entries(
-    product: Annotated[Ref, ref_field("product")],
+    product: Annotated[Ref | None, ref_field("product")] = None,
+    location: Annotated[Ref | None, ref_field("location")] = None,
+    due_from: Date | None = None,
+    due_to: Date | None = None,
     limit: Limit = LIMIT_DEFAULT,
     offset: Offset = 0,
 ) -> dict[str, Any]:
-    pid = await resolve_id("product", product)
-    rows = await grocy().get(f"/stock/products/{pid}/entries") or []
-    location_names = await names("locations")
-    entries = [
-        pick(r, "id", "amount", "best_before_date", "purchased_date", "price", "note")
-        | {"location": location_names.get(r.get("location_id") or 0), "opened": flag(r.get("open"))}
-        for r in rows
-    ]
-    return paged("entries", entries, limit, offset, product_id=pid)
+    require(not (due_from and due_to and due_from > due_to), "due_from is after due_to")
+    g = grocy()
+    loc = await resolve("location", location) if location is not None else None
+    products = {int(p["id"]): p for p in await g.objects("products")}
+    if product is not None:
+        pid = await resolve_id("product", product)
+        rows = await g.get(f"/stock/products/{pid}/entries") or []
+    else:
+        query = ["amount>0"]
+        if due_from:
+            query.append(f"best_before_date>={due_from}")
+        if due_to:
+            query.append(f"best_before_date<={due_to}")
+        if loc is not None:
+            query.append(f"location_id={loc['id']}")
+        rows = await g.objects("stock", query=query)
+
+    def wanted(r: dict[str, Any]) -> bool:  # Grocy filters the audit; this covers `product`
+        due = str(r.get("best_before_date") or "")
+        return (
+            (loc is None or r.get("location_id") == loc["id"])
+            and (not due_from or due >= due_from)
+            and (not due_to or due <= due_to)
+        )
+
+    rows = sorted(
+        filter(wanted, rows),
+        key=lambda r: (r.get("best_before_date") is None, str(r.get("best_before_date")), r["id"]),
+    )
+    location_names, units = await names("locations"), await names("quantity_units")
+    entries = []
+    for r in rows:
+        p = products.get(int(r.get("product_id") or 0)) or {}
+        entries.append(
+            pick(r, "id", "amount", "best_before_date", "purchased_date", "price", "note")
+            | {
+                "location": location_names.get(r.get("location_id") or 0),
+                "opened": flag(r.get("open")),
+                "product_id": r.get("product_id"),
+                "product": p.get("name"),
+                "unit": units.get(p.get("qu_id_stock") or 0),
+            }
+        )
+    extra: dict[str, Any] = {"product_id": pid} if product is not None else {}
+    if loc is not None:
+        extra["location"] = {"id": loc["id"], "name": loc.get("name")}
+    return paged("entries", entries, limit, offset, **extra)
 
 
 @TOOLS.read(

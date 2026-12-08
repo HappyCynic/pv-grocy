@@ -134,6 +134,8 @@ def test_each_level_lists_only_its_tools(client: TestClient) -> None:
         "entity_create",
         "entity_update",
         "calendar_sharing_link",
+        "stock_entry_update",
+        "stock_entries_bulk_update",
     } == full - write
 
 
