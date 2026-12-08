@@ -7,6 +7,8 @@ each version.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - `stock_entry_update` (`full` access): change one stock entry's due date (or set it to
@@ -94,7 +96,8 @@ Maintenance release: dependency updates only, no change in behaviour.
 - `GET /healthz` (and `?deep=1`, which checks Grocy's version), a JSON audit line per tool
   call on stdout, and a hardened container image (non-root, read-only root filesystem).
 
-[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/HappyCynic/pv-grocy/releases/tag/v0.1.0
