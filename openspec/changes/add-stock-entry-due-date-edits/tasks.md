@@ -72,20 +72,20 @@
 
 ## 7. Surface, docs and changelog
 
-- [ ] 7.1 Update `tests/snapshots/tools.json` on purpose with
+- [x] 7.1 Update `tests/snapshots/tools.json` on purpose with
   `PV_GROCY_UPDATE_SNAPSHOT=1 uv run pytest tests/test_repo_policy.py`. Check that the diff
   adds only the two new tools and changes only the `stock_entries`, `stock_add`,
   `stock_inventory` and `workflow_stock_intake_apply` entries, and verify the snapshot test
   passes without the variable
-- [ ] 7.2 Update the tool counts in `docs/design.md` and `README.md` (79 tools: 32 read, 37
+- [x] 7.2 Update the tool counts in `docs/design.md` and `README.md` (79 tools: 32 read, 37
   `write`, 10 `full`) and the README stock row
-- [ ] 7.3 Add `stock_entries` without `product` to `test_every_read_tool_works`, and an
+- [x] 7.3 Add `stock_entries` without `product` to `test_every_read_tool_works`, and an
   entry edit with undo and a batch dry run to `test_stock_round_trip_with_undo`, in
   `tests/test_live.py`. Verify they are collected (they run only against a live Grocy)
-- [ ] 7.4 Add `Unreleased` entries to `CHANGELOG.md`: the two new tools, `stock_entries`
+- [x] 7.4 Add `Unreleased` entries to `CHANGELOG.md`: the two new tools, `stock_entries`
   across products with filters, the clearer intake descriptions, and the new tool counts
 
 ## 8. Checks
 
-- [ ] 8.1 Run `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`,
+- [x] 8.1 Run `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`,
   `uv run mypy` and `openspec validate --all --strict`; all pass

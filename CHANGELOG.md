@@ -7,8 +7,28 @@ each version.
 
 ## [Unreleased]
 
+### Added
+
+- `stock_entry_update` (`full` access): change one stock entry's due date (or set it to
+  never expire) and/or its note, keeping its amount, location, opened state, purchase date,
+  price and store. The result shows the values before and after and a `transaction_id` for
+  `stock_undo`. If the edit makes the entry identical to another entry of the same product,
+  Grocy merges the two; the result then reports `merged_into` and that it cannot be undone.
+- `stock_entries_bulk_update` (`full` access): set the due dates of up to 50 stock entries,
+  with `dry_run` to preview each item (would change, would merge, unchanged, would fail).
+  It stops at the first failure, and entries already at the requested date are skipped, so
+  a batch can be sent again safely. A dry run counts as one write against the hourly limit.
+
 ### Changed
 
+- `stock_entries` no longer needs `product`: without it, it lists the entries of every
+  product, so the whole inventory can be audited page by page. New filters `location`,
+  `due_from` and `due_to`, and each entry now also has its product id, product name and
+  stock unit. Calls that give `product` work as before.
+- `stock_add`, `stock_inventory` and `workflow_stock_intake_apply` now say what due date
+  Grocy books when none is given: today plus the product's `default_best_before_days`
+  (0 means today, -1 means never).
+- 79 tools: 32 read, 37 `write`, 10 `full`.
 - Release workflow: a release published from GitHub's release form, such as the link in a
   maintenance pull request, now gets the container image notes added to it, instead of the
   workflow failing because the release already exists.

@@ -43,7 +43,7 @@ in-memory state is the per-token write counter.
 
 ## Tools
 
-77 tools: 32 read, 37 `write`, 8 `full`. The full list by level is in
+79 tools: 32 read, 37 `write`, 10 `full`. The full list by level is in
 [ADR-0002](adr/0002-opt-in-writes.md); each tool's description says what it does, its limits
 and how to page.
 
@@ -64,7 +64,9 @@ Conventions shared by all tools:
 - **Time.** "Today" and "overdue" use Grocy's own local time (`/system/time`), not this
   server's, since the two can be in different time zones.
 - **Undo.** Every stock change returns Grocy's `transaction_id`; `stock_undo` reverts one.
-  Chore executions, battery charges and task completions have their own undo tools.
+  The exception is a stock entry edit (`stock_entry_update`, `stock_entries_bulk_update`,
+  both `full`) that makes the entry identical to another entry of the product: Grocy merges
+  the two, and the result reports `merged_into` and `undoable: false`. Chore executions, battery charges and task completions have their own undo tools.
 - **Batches.** Receipt intake and shopping reconcile are split into a preview (read: matches
   and proposed changes, never auto-picking a partial match) and an apply (write: ids only,
   each item counts against the write limit, stops at the first failure).
