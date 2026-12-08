@@ -16,7 +16,7 @@
 
 ## 2. Fake Grocy
 
-- [ ] 2.1 Write tests in `tests/test_tools_write.py` (through the clients) for the fake:
+- [x] 2.1 Write tests in `tests/test_tools_write.py` (through the clients) for the fake:
   `GET /stock/entry/{id}` (`null` for an unknown id); `PUT /stock/entry/{id}` overwriting
   every field and nulling left-out ones, 400 for an unknown id or without `amount`, 500
   without `open` (leaving an orphan `stock-edit-old` row), `opened_date` kept; a
@@ -24,7 +24,7 @@
   identical entries after an edit; undo restoring the old values but not the store, and
   failing for a merged entry; `PUT /objects/stock/{id}` refused; and an add without a due
   date booking today plus `default_best_before_days` (0 = today, -1 = `2999-12-31`)
-- [ ] 2.2 Implement those routes and the default due date in `tests/fakegrocy.py` as
+- [x] 2.2 Implement those routes and the default due date in `tests/fakegrocy.py` as
   confirmed in 1.1, update any existing test that relied on `2999-12-31` as the default, and
   verify the 2.1 tests and the full suite pass
 

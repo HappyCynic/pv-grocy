@@ -6,10 +6,11 @@ from __future__ import annotations
 import base64
 from typing import Any
 
+import httpx
 import pytest
 
 from .conftest import Harness
-from .fakegrocy import FakeGrocy
+from .fakegrocy import API_KEY, TODAY, FakeGrocy
 
 
 def amount(fake: FakeGrocy, pid: int) -> float:
@@ -419,3 +420,175 @@ async def test_write_tokens_cannot_call_full_tools(h: Harness, fake: FakeGrocy, 
         tool, as_="writer", task_id=1, entity="tasks", id=1, group="userfiles", file_name="x"
     )
     assert len(fake.requests) == before
+
+
+# ---------------------------------------------------------------- the fake's stock entry edits
+# Behaviour checked against Grocy 4.7.1 (issue #34); the entry edit tools rely on it.
+
+
+def _grocy(fake: FakeGrocy) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=fake.transport(),
+        base_url="http://grocy.test/api",
+        headers={"GROCY-API-KEY": API_KEY},
+    )
+
+
+ENTRY_FIELDS = (
+    "amount",
+    "best_before_date",
+    "purchased_date",
+    "price",
+    "location_id",
+    "shopping_location_id",
+    "note",
+)
+
+
+def _full_body(e: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    return {**{k: e.get(k) for k in ENTRY_FIELDS}, "open": bool(e["open"]), **changes}
+
+
+def _edit_rows(fake: FakeGrocy) -> list[dict[str, Any]]:
+    return [r for r in fake.db["stock_log"] if r["transaction_type"].startswith("stock-edit")]
+
+
+async def test_fake_entry_get_and_unknown_entry(fake: FakeGrocy) -> None:
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        assert (e["id"], e["product_id"], e["amount"], e["opened_date"]) == (1, 1, 2, None)
+        r = await c.get("/stock/entry/99")
+        assert (r.status_code, r.json()) == (200, None)  # Grocy 4.7.1: null, not 400
+
+
+async def test_fake_entry_put_overwrites_everything_and_journals_a_pair(fake: FakeGrocy) -> None:
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        r = await c.put("/stock/entry/1", json=_full_body(e, best_before_date="2027-06-30"))
+        assert r.status_code == 200
+        rows = r.json()
+        assert [x["transaction_type"] for x in rows] == ["stock-edit-old", "stock-edit-new"]
+        assert len({x["transaction_id"] for x in rows}) == 1
+        assert [x["best_before_date"] for x in rows] == ["2026-10-22", "2027-06-30"]
+        assert (await c.get("/stock/entry/1")).json() == {**e, "best_before_date": "2027-06-30"}
+        # Left-out fields are stored as null, not kept.
+        r = await c.put(
+            "/stock/entry/1", json={"amount": 2, "open": False, "purchased_date": "2026-10-15"}
+        )
+        assert r.status_code == 200
+        bare = (await c.get("/stock/entry/1")).json()
+        assert (bare["best_before_date"], bare["price"], bare["location_id"]) == (None, None, None)
+
+
+async def test_fake_entry_put_refusals(fake: FakeGrocy) -> None:
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        r = await c.put("/stock/entry/99", json=_full_body(e))
+        assert (r.status_code, r.json()["error_message"]) == (400, "Stock does not exist")
+        assert (await c.put("/stock/entry/1", json={"open": False})).status_code == 400
+        before = len(fake.db["stock_log"])
+        no_open = _full_body(e, best_before_date="2027-01-01")
+        del no_open["open"]
+        assert (await c.put("/stock/entry/1", json=no_open)).status_code == 500
+        # The old row was journalled before the update failed; the entry is unchanged.
+        assert [x["transaction_type"] for x in fake.db["stock_log"][before:]] == ["stock-edit-old"]
+        assert (await c.get("/stock/entry/1")).json() == e
+        # Not a real date: Grocy accepts it and stores null.
+        await c.put("/stock/entry/1", json=_full_body(e, best_before_date="2027-02-30"))
+        assert (await c.get("/stock/entry/1")).json()["best_before_date"] is None
+        r = await c.put("/objects/stock/1", json={"best_before_date": "2027-01-01"})
+        assert r.status_code == 400 and "not exposed" in r.json()["error_message"]
+
+
+async def test_fake_entry_opened_date(fake: FakeGrocy) -> None:
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        await c.put("/stock/entry/1", json=_full_body(e, open=True))
+        opened = (await c.get("/stock/entry/1")).json()
+        assert (opened["open"], opened["opened_date"]) == (1, TODAY)
+        row = fake.get_row("stock", 1)
+        assert row is not None
+        row["opened_date"] = "2026-10-18"
+        await c.put("/stock/entry/1", json=_full_body(opened, best_before_date="2027-01-01"))
+        assert (await c.get("/stock/entry/1")).json()["opened_date"] == "2026-10-18"  # kept
+        await c.put("/stock/entry/1", json=_full_body(opened, open=False))
+        closed = (await c.get("/stock/entry/1")).json()
+        assert (closed["open"], closed["opened_date"]) == (0, None)
+
+
+async def test_fake_entry_undo_restores_all_but_the_store(fake: FakeGrocy) -> None:
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        body = _full_body(e, best_before_date="2027-06-30", note="x", shopping_location_id=2)
+        rows = (await c.put("/stock/entry/1", json=body)).json()
+        r = await c.post(f"/stock/transactions/{rows[0]['transaction_id']}/undo")
+        assert r.status_code == 204
+        assert (await c.get("/stock/entry/1")).json() == {**e, "shopping_location_id": 2}
+        assert all(x["undone"] for x in _edit_rows(fake))
+
+
+def sibling(fake: FakeGrocy, **changes: Any) -> dict[str, Any]:
+    """A second entry of Milk, identical to entry 1 but for its amount and due date."""
+    first = fake.get_row("stock", 1)
+    assert first is not None
+    new_id = fake.next_id("stock")
+    e = {
+        **first,
+        "id": new_id,
+        "amount": 3,
+        "best_before_date": "2026-11-05",
+        "stock_id": f"sib{new_id}",
+        **changes,
+    }
+    fake.db["stock"].append(e)
+    return e
+
+
+async def test_fake_compacts_identical_entries_after_an_edit(fake: FakeGrocy) -> None:
+    sib = sibling(fake)
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        body = _full_body(e, best_before_date="2026-11-05")
+        rows = (await c.put("/stock/entry/1", json=body)).json()
+        assert (await c.get("/stock/entry/1")).json() is None  # merged into the higher id
+        assert (await c.get(f"/stock/entry/{sib['id']}")).json()["amount"] == 5
+        r = await c.post(f"/stock/transactions/{rows[0]['transaction_id']}/undo")
+        assert r.status_code == 400
+        assert r.json()["error_message"] == "Booking does not exist or was already undone"
+    assert fake.amount(1) == 5
+
+
+@pytest.mark.parametrize(
+    "case", ["x_stock_id", "stock_userfield", "other_price", "other_store", "other_note"]
+)
+async def test_fake_does_not_compact_entries_that_differ(fake: FakeGrocy, case: str) -> None:
+    changes: dict[str, Any] = {
+        "x_stock_id": {"stock_id": "x123"},
+        "stock_userfield": {},
+        "other_price": {"price": 9.99},
+        "other_store": {"shopping_location_id": 1},
+        "other_note": {"note": "gift"},
+    }[case]
+    if case == "stock_userfield":
+        fake.db["userfields"].append({"id": 1, "entity": "stock", "name": "batch"})
+    sib = sibling(fake, **changes)
+    async with _grocy(fake) as c:
+        e = (await c.get("/stock/entry/1")).json()
+        await c.put("/stock/entry/1", json=_full_body(e, best_before_date="2026-11-05"))
+        assert (await c.get("/stock/entry/1")).json()["amount"] == 2
+        assert (await c.get(f"/stock/entry/{sib['id']}")).json()["amount"] == 3
+
+
+@pytest.mark.parametrize(
+    ("days", "due"), [(0, TODAY), (5, "2026-10-25"), (-1, "2999-12-31"), (None, TODAY)]
+)
+async def test_fake_default_due_date_on_add(fake: FakeGrocy, days: int | None, due: str) -> None:
+    flour = fake.get_row("products", 4)
+    assert flour is not None
+    if days is None:
+        flour.pop("default_best_before_days", None)  # Grocy's column default is 0
+    else:
+        flour["default_best_before_days"] = days
+    async with _grocy(fake) as c:
+        await c.post("/stock/products/4/add", json={"amount": 1})
+    assert fake.db["stock"][-1]["best_before_date"] == due

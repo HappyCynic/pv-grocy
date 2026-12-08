@@ -23,6 +23,7 @@ import itertools
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -37,6 +38,25 @@ _ids = itertools.count(1000)
 
 def _tx() -> str:
     return f"{next(_ids):013x}"
+
+
+NEVER = "2999-12-31"
+
+
+def default_due(product: dict[str, Any]) -> str:
+    """Grocy 4.7.1: today plus default_best_before_days (column default 0); -1 is never."""
+    days = int(product.get("default_best_before_days") or 0)
+    if days == -1:
+        return NEVER
+    return (date.fromisoformat(TODAY) + timedelta(days=days)).isoformat()
+
+
+def iso_or_none(value: Any) -> str | None:
+    """Grocy stores a due date that is not a real ISO date as null."""
+    try:
+        return date.fromisoformat(str(value)).isoformat()
+    except ValueError:
+        return None
 
 
 def _purchase(
@@ -80,6 +100,7 @@ def seed() -> dict[str, list[dict[str, Any]]]:
             {
                 "id": 1,
                 "name": "Milk",
+                "default_best_before_days": 7,
                 "active": 1,
                 "location_id": 1,
                 "qu_id_stock": 3,
@@ -90,6 +111,7 @@ def seed() -> dict[str, list[dict[str, Any]]]:
             {
                 "id": 2,
                 "name": "Almond milk",
+                "default_best_before_days": 0,
                 "active": 1,
                 "location_id": 1,
                 "qu_id_stock": 3,
@@ -100,6 +122,7 @@ def seed() -> dict[str, list[dict[str, Any]]]:
             {
                 "id": 3,
                 "name": "Eggs",
+                "default_best_before_days": 14,
                 "active": 1,
                 "location_id": 1,
                 "qu_id_stock": 1,
@@ -110,6 +133,7 @@ def seed() -> dict[str, list[dict[str, Any]]]:
             {
                 "id": 4,
                 "name": "Flour",
+                "default_best_before_days": -1,
                 "active": 1,
                 "location_id": 2,
                 "qu_id_stock": 2,
@@ -120,6 +144,7 @@ def seed() -> dict[str, list[dict[str, Any]]]:
             {
                 "id": 5,
                 "name": "Old cheese",
+                "default_best_before_days": 0,
                 "active": 0,
                 "location_id": 1,
                 "qu_id_stock": 1,
@@ -138,6 +163,8 @@ def seed() -> dict[str, list[dict[str, Any]]]:
                 "purchased_date": "2026-10-15",
                 "location_id": 1,
                 "open": 0,
+                "opened_date": None,
+                "shopping_location_id": None,
                 "price": 1.2,
                 "stock_id": "s1",
                 "note": None,
@@ -150,6 +177,8 @@ def seed() -> dict[str, list[dict[str, Any]]]:
                 "purchased_date": "2026-10-10",
                 "location_id": 1,
                 "open": 0,
+                "opened_date": None,
+                "shopping_location_id": None,
                 "price": 0.3,
                 "stock_id": "s2",
                 "note": None,
@@ -162,6 +191,8 @@ def seed() -> dict[str, list[dict[str, Any]]]:
                 "purchased_date": "2026-09-01",
                 "location_id": 2,
                 "open": 0,
+                "opened_date": None,
+                "shopping_location_id": None,
                 "price": 2.0,
                 "stock_id": "s3",
                 "note": None,
@@ -380,6 +411,17 @@ EXPOSED = (
     | VIEWS
     | {"sessions", "permission_hierarchy", "userentities", "userobjects", "recipes_nestings"}
 )
+# The columns of Grocy's stock_splits view: entries equal in all of them are merged.
+COMPACT_KEYS = (
+    "best_before_date",
+    "purchased_date",
+    "price",
+    "open",
+    "opened_date",
+    "location_id",
+    "shopping_location_id",
+    "note",
+)
 FILTER = re.compile(r"(?P<field>[A-Za-z_][A-Za-z0-9_]+)(?P<op>!?((>=)|(<=)|=|~|<|>))(?P<value>.+)")
 
 
@@ -569,10 +611,12 @@ class FakeGrocy:
             "id": self.next_id("stock"),
             "product_id": pid,
             "amount": amount,
-            "best_before_date": body.get("best_before_date") or "2999-12-31",
+            "best_before_date": body.get("best_before_date") or default_due(p),
             "purchased_date": TODAY,
             "location_id": body.get("location_id") or p["location_id"],
             "open": 0,
+            "opened_date": None,
+            "shopping_location_id": body.get("shopping_location_id"),
             "price": body.get("price"),
             "stock_id": _tx(),
             "note": None,
@@ -635,6 +679,98 @@ class FakeGrocy:
             }
             for r in rows
         ]
+
+    def entry(self, eid: int) -> dict[str, Any] | None:
+        """A stock entry; Grocy deletes an entry used up, so one at 0 is gone."""
+        e = self.get_row("stock", eid)
+        return e if e is not None and e["amount"] > 0 else None
+
+    def edit_log(self, tx: str, kind: str, e: dict[str, Any]) -> dict[str, Any]:
+        return self.log(
+            tx,
+            e["product_id"],
+            e["amount"],
+            kind,
+            e,
+            stock_row_id=e["id"],
+            purchased_date=e["purchased_date"],
+            price=e["price"],
+            shopping_location_id=e["shopping_location_id"],
+            opened_date=e["opened_date"],
+            note=e["note"],
+        )
+
+    def edit_entry(self, eid: int, body: dict[str, Any]) -> Any:
+        """PUT /stock/entry/{id}, like Grocy 4.7.1: every field left out is stored as null."""
+        e = self.entry(eid)
+        if e is None:
+            raise Fault("Stock does not exist")
+        if "amount" not in body:
+            raise Fault("An amount is required")
+        tx = _tx()
+        old = self.edit_log(tx, "stock-edit-old", e)  # journalled before the update
+        if "open" not in body or "purchased_date" not in body:
+            return httpx.Response(500, json={"error_message": "BoolToInt(): null given"})
+        was_open, now_open = bool(e["open"]), bool(body["open"])
+        due = body.get("best_before_date")
+        e.update(
+            amount=body["amount"],
+            best_before_date=None if due is None else iso_or_none(due),
+            purchased_date=body["purchased_date"],
+            price=body.get("price"),
+            location_id=body.get("location_id"),
+            shopping_location_id=body.get("shopping_location_id"),
+            note=body.get("note"),
+            open=int(now_open),
+            opened_date=(e["opened_date"] if was_open else TODAY) if now_open else None,
+        )
+        new = self.edit_log(tx, "stock-edit-new", e)
+        self.compact(e["product_id"])
+        return [old, new]
+
+    def compact(self, pid: int) -> None:
+        """Grocy's CompactStockEntries: identical entries become one, the highest id."""
+        if any(u.get("entity") == "stock" for u in self.db["userfields"]):
+            return
+        groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+        for e in self.db["stock"]:
+            if (
+                e["product_id"] == pid
+                and e["amount"] > 0
+                and not str(e["stock_id"]).startswith("x")
+            ):
+                groups.setdefault(tuple(e.get(k) for k in COMPACT_KEYS), []).append(e)
+        for rows in groups.values():
+            if len(rows) > 1:
+                keep = max(rows, key=lambda r: r["id"])
+                keep["amount"] = sum(r["amount"] for r in rows)
+                for r in rows:
+                    if r is not keep:
+                        self.db["stock"].remove(r)
+
+    def undo_edit(self, rows: list[dict[str, Any]]) -> None:
+        """Restores every field from the stock-edit-old row except the store, as Grocy does."""
+        olds = [r for r in rows if r["transaction_type"] == "stock-edit-old"]
+        if any(self.entry(r["stock_row_id"]) is None for r in olds):
+            raise Fault("Booking does not exist or was already undone")
+        for r in olds:
+            e = self.entry(r["stock_row_id"])
+            assert e is not None
+            e.update(
+                {
+                    k: r[k]
+                    for k in (
+                        "amount",
+                        "best_before_date",
+                        "purchased_date",
+                        "price",
+                        "location_id",
+                        "opened_date",
+                        "note",
+                    )
+                },
+                open=int(r["opened_date"] is not None),
+            )
 
     # ------------------------------------------------------------------ recipes
 
@@ -727,8 +863,10 @@ class FakeGrocy:
         # ---- generic objects
         if parts[0] == "objects":
             entity = parts[1]
-            if entity not in EXPOSED or (
-                entity in ("api_keys", "sessions") and len(parts) == 2 and method == "GET"
+            if (
+                entity not in EXPOSED
+                or (entity in ("api_keys", "sessions") and len(parts) == 2 and method == "GET")
+                or (entity == "stock" and method != "GET")  # Grocy marks stock non-editable
             ):
                 raise Fault("Entity does not exist or is not exposed")
             if len(parts) == 2 and method == "GET":
@@ -905,12 +1043,15 @@ class FakeGrocy:
                 if not es:
                     raise Fault("No unopened stock")
                 es[0]["open"] = 1
+                es[0]["opened_date"] = TODAY
                 return [self.log(tx, pid, amount, "product-opened", es[0])]
             if parts[3] == "transfer":
                 rows = self.take(pid, amount, body["location_id_from"], tx, "transfer_from")
-                rows += self.add(
-                    pid, amount, {"location_id": body["location_id_to"]}, tx, "transfer_to"
-                )
+                moved = {
+                    "location_id": body["location_id_to"],
+                    "best_before_date": rows[0]["best_before_date"],  # a move keeps the date
+                }
+                rows += self.add(pid, amount, moved, tx, "transfer_to")
                 return rows
             if parts[3] == "inventory":
                 diff = float(body["new_amount"]) - self.amount(pid)
@@ -928,6 +1069,7 @@ class FakeGrocy:
                 return rows
             if not rows:
                 raise Fault("This transaction was not found or already undone")
+            self.undo_edit(rows)
             for entry_id, delta, _created in self.undo.pop(tx, []):
                 e = self.get_row("stock", entry_id)
                 if e is not None:
@@ -935,6 +1077,15 @@ class FakeGrocy:
             for r in rows:
                 r["undone"] = 1
             return None
+        if parts[:2] == ["stock", "entry"] and len(parts) == 3:
+            if method == "PUT":
+                return self.edit_entry(int(parts[2]), body)
+            e = self.entry(int(parts[2]))  # unknown: 200 with body null
+            return (
+                httpx.Response(200, json=copy.deepcopy(e))
+                if e
+                else httpx.Response(200, text="null")
+            )
         if parts[:2] == ["stock", "entry"] and parts[-1] == "printlabel":
             return self.print_label(path)
         if parts[:2] == ["stock", "shoppinglist"]:
