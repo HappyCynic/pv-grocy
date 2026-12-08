@@ -319,3 +319,14 @@ def test_agent_workflow_is_pinned_and_matches_the_project() -> None:
     assert "secrets.CLAUDE_CODE_OAUTH_TOKEN" in text and text.count("secrets.") == 1
     triggers = re.findall(r"github\.event\.label\.name == '([a-z:]+)'", text)
     assert set(triggers) == {"agent:propose", "agent:implement"}
+
+
+def test_release_job_adds_image_notes_to_a_release_from_the_release_form() -> None:
+    # The maintainer publishes releases from GitHub's release form (the link in a maintenance
+    # pull request), which creates the release before its tag push reaches the release job.
+    # The job must add the image notes to that release instead of failing to create it again.
+    text = (ROOT / ".github" / "workflows" / "image.yml").read_text()
+    job = text[text.index("\n  release:") :]
+    view = job.index('gh release view "$GITHUB_REF_NAME"')
+    assert view < job.index("gh release edit") and view < job.index("gh release create")
+    assert "^## Container image" in job  # a re-run does not add the notes twice
