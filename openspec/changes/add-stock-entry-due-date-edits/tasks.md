@@ -40,14 +40,14 @@
 
 ## 4. `stock_entry_update`
 
-- [ ] 4.1 Write tests in `tests/test_tools_write.py` for every `stock_entry_update` scenario,
+- [x] 4.1 Write tests in `tests/test_tools_write.py` for every `stock_entry_update` scenario,
   the merge requirement and the re-check requirement in the `stock-writes` delta: fix a date
   and keep amount, location, opened state, purchase date, price and store; `never`; undo;
   unknown entry; invalid dates; nothing to change; already at that date; read and write
   tokens; merge with a sibling; consumed and price changed in between. Also check that the
   audit line records `note` by length only
-- [ ] 4.2 Implement `stock_entry_update` in `src/pv_grocy/writes/stock.py` (read, merge
-  prediction, re-check, full-body PUT through `writer().put`, after-check) at `full` with
+- [x] 4.2 Implement `stock_entry_update` in `src/pv_grocy/writes/stock.py` (read, the
+  product's entries, re-check, full-body PUT through `writer().put`, after-check) at `full` with
   `DESTROYS`, a description carrying `UNDO_HINT`, `NO_UNDO` for merges and `WRITE_NOTE`, and
   verify the 4.1 tests pass
 

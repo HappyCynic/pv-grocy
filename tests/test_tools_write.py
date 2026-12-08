@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from typing import Any
 
 import httpx
@@ -592,3 +593,105 @@ async def test_fake_default_due_date_on_add(fake: FakeGrocy, days: int | None, d
     async with _grocy(fake) as c:
         await c.post("/stock/products/4/add", json={"amount": 1})
     assert fake.db["stock"][-1]["best_before_date"] == due
+
+
+# ---------------------------------------------------------------- stock_entry_update
+
+
+def _opened_in_the_pantry(fake: FakeGrocy) -> dict[str, Any]:
+    e = fake.get_row("stock", 1)
+    assert e is not None
+    e.update(open=1, opened_date="2026-10-18", location_id=2, shopping_location_id=1)
+    return dict(e)
+
+
+async def test_stock_entry_update_fixes_a_due_date_and_undo(h: Harness, fake: FakeGrocy) -> None:
+    before = _opened_in_the_pantry(fake)
+    out = await h.call("stock_entry_update", entry_id=1, best_before_date="2027-06-30")
+    assert fake.get_row("stock", 1) == dict(before, best_before_date="2027-06-30")
+    assert fake.count("PUT", "/stock/entry/1") == 1
+    assert out["product"] == {"id": 1, "name": "Milk"}
+    assert out["before"] == {"best_before_date": "2026-10-22", "note": None}
+    assert out["after"] == {"best_before_date": "2027-06-30", "note": None}
+    assert out["unchanged_fields"] == {
+        "amount": 2,
+        "location": "Pantry",
+        "opened": True,
+        "purchased_date": "2026-10-15",
+        "price": 1.2,
+    }
+    assert out["transaction_id"] and out["undoable"] is True and out["merged_into"] is None
+    await h.call("stock_undo", transaction_id=out["transaction_id"])
+    assert fake.get_row("stock", 1) == before
+
+
+async def test_stock_entry_update_never_and_note(
+    h: Harness, fake: FakeGrocy, caplog: pytest.LogCaptureFixture
+) -> None:
+    await h.call("stock_entry_update", entry_id=1, best_before_date="never")
+    assert fake.db["stock"][0]["best_before_date"] == "2999-12-31"
+    with caplog.at_level("INFO", logger="pv_grocy.audit"):
+        out = await h.call("stock_entry_update", entry_id=1, note="secret keep cold")
+    assert out["after"] == {"best_before_date": "2999-12-31", "note": "secret keep cold"}
+    (line,) = [json.loads(r.getMessage()) for r in caplog.records if r.name == "pv_grocy.audit"]
+    assert line["args"] == {"entry_id": 1, "note": "<16 chars>"} and "secret" not in caplog.text
+    await h.call("stock_entry_update", entry_id=1, note="")
+    assert fake.db["stock"][0]["note"] is None
+
+
+async def test_stock_entry_update_refusals(h: Harness, fake: FakeGrocy) -> None:
+    sent = len(fake.requests)
+    for date in ("2027-02-30", "30.06.2027"):
+        await h.error("stock_entry_update", entry_id=1, best_before_date=date)
+    assert "best_before_date or note" in await h.error("stock_entry_update", entry_id=1)
+    assert len(fake.requests) == sent  # input errors: nothing reached Grocy
+    assert "no stock entry with id 99" in await h.error(
+        "stock_entry_update", entry_id=99, best_before_date="2027-01-01"
+    )
+    out = await h.call("stock_entry_update", entry_id=1, best_before_date="2026-10-22")
+    assert out["unchanged"] is True and out["transaction_id"] is None
+    assert fake.count("PUT", "/stock/entry") == 0
+
+
+@pytest.mark.parametrize("token", ["reader", "writer"])
+async def test_stock_entry_edits_need_full_access(h: Harness, fake: FakeGrocy, token: str) -> None:
+    edits: list[tuple[str, dict[str, Any]]] = [
+        ("stock_entry_update", {"entry_id": 1, "best_before_date": "2027-01-01"}),
+        ("stock_entries_bulk_update", {"updates": [{"entry_id": 1, "best_before_date": "never"}]}),
+    ]
+    sent = len(fake.requests)
+    for tool, args in edits:
+        assert "Unknown tool" in await h.error(tool, as_=token, **args)
+    assert len(fake.requests) == sent
+
+
+async def test_stock_entry_update_reports_a_merge(h: Harness, fake: FakeGrocy) -> None:
+    sib = sibling(fake)
+    other = sibling(fake, best_before_date="2026-12-01")
+    out = await h.call("stock_entry_update", entry_id=1, best_before_date="2026-11-05")
+    assert out["merged_into"] == {"id": sib["id"], "amount": 5}
+    assert out["undoable"] is False and out["transaction_id"]
+    assert fake.amount(1) == 8 and fake.entry(1) is None
+    # The edited entry has the higher id, so it is the one that remains.
+    out = await h.call("stock_entry_update", entry_id=other["id"], best_before_date="2026-11-05")
+    assert out["merged_into"] == {"id": other["id"], "amount": 8} and out["undoable"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [("amount", 1), ("price", 9.99)])
+async def test_stock_entry_update_rechecks_before_writing(
+    h: Harness, fake: FakeGrocy, monkeypatch: pytest.MonkeyPatch, field: str, value: Any
+) -> None:
+    reads = 0
+    entry = fake.entry
+
+    def changes_on_second_read(eid: int) -> dict[str, Any] | None:
+        nonlocal reads
+        reads += 1
+        if reads == 2:  # someone consumes or edits it between our read and our PUT
+            fake.db["stock"][0][field] = value
+        return entry(eid)
+
+    monkeypatch.setattr(fake, "entry", changes_on_second_read)
+    msg = await h.error("stock_entry_update", entry_id=1, best_before_date="2027-01-01")
+    assert "changed since it was checked" in msg and "read it again" in msg
+    assert fake.count("PUT", "/stock/entry") == 0
