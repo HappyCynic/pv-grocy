@@ -2,17 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Stock changes. Each one is a single Grocy booking with a transaction_id that stock_undo
-reverts."""
+reverts, except an entry edit that Grocy merged into another entry."""
 
 from __future__ import annotations
 
 from datetime import date
 from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import Access
-from ..errors import ToolInputError
+from ..errors import GrocyRejected, ToolInputError, WriteOutcomeUnknown
 from ..resolve import Ref, names, resolve, resolve_id, resolve_optional
 from ..tooling import (
     DESTROYS,
@@ -30,6 +30,8 @@ from ..tooling import (
     writer,
 )
 from ..tools.stock import NEVER, TRANSACTION_ID
+from ..tools.workflows import BATCH_MAX
+from .workflows import STOP_NOTE, stopped
 
 TOOLS = ToolGroup()
 
@@ -376,3 +378,129 @@ async def stock_entry_update(
             }
         }
     )
+
+
+class EntryDue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry_id: Id
+    best_before_date: DueDate
+
+
+async def _simulate(
+    updates: list[EntryDue], dues: list[str], first: dict[int, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """What applying the batch would do, merges included, on a copy of the entries."""
+    stock: dict[int, dict[str, Any]] = {}
+    for pid in sorted({int(e["product_id"]) for e in first.values()}):
+        stock |= {int(r["id"]): dict(r) for r in await _product_entries(pid)}
+    stock |= {i: dict(e) for i, e in first.items() if i not in stock}
+    # Grocy does not merge entries of a product while stock has userfields.
+    merges = not await grocy().objects("userfields", query=["entity=stock"])
+    products = await names("products")
+    gone: dict[int, int] = {}  # entry id -> the item that would merge it away
+    items = []
+    for n, (u, due) in enumerate(zip(updates, dues, strict=True)):
+        e = stock.get(u.entry_id)
+        pid = int(first[u.entry_id]["product_id"])
+        item: dict[str, Any] = {
+            "entry_id": u.entry_id,
+            "product": {"id": pid, "name": products.get(pid)},
+            "from": (e or first[u.entry_id]).get("best_before_date"),
+            "to": due,
+        }
+        if e is None:
+            items.append(
+                item
+                | {
+                    "status": "would_fail",
+                    "reason": f"item {gone[u.entry_id]} would merge this entry into another",
+                }
+            )
+            continue
+        if e.get("best_before_date") == due:
+            items.append(item | {"status": "unchanged"})
+            continue
+        e["best_before_date"] = due
+        group = [
+            r
+            for r in stock.values()
+            if merges
+            and int(r["product_id"]) == pid
+            and _mergeable(r)
+            and _mergeable(e)
+            and _merge_key(r) == _merge_key(e)
+        ]
+        if len(group) < 2:
+            items.append(item | {"status": "would_change"})
+            continue
+        keep = max(group, key=lambda r: int(r["id"]))
+        keep["amount"] = sum(float(r.get("amount") or 0) for r in group)
+        for r in group:
+            if r is not keep:
+                del stock[int(r["id"])]
+                gone[int(r["id"])] = n
+        items.append(
+            item
+            | {
+                "status": "would_merge",
+                "merge_with": sorted(int(r["id"]) for r in group if r is not e),
+                "merged_into": keep["id"],
+            }
+        )
+    return items
+
+
+@TOOLS.write(
+    f"Set the due dates of up to {BATCH_MAX} stock entries by entry id (from stock_entries), "
+    "e.g. to correct them after an audit. `dry_run` changes nothing and reports each item as "
+    "would_change, would_merge (with the entries it would merge with), unchanged, or "
+    "would_fail (an earlier item would merge the entry away). Every id is checked before the "
+    "first change. An entry already at the requested date is reported unchanged and not "
+    "sent, so the same batch can be sent again safely. Each entry is read again just before "
+    "its change; if it changed meanwhile, the batch stops there. "
+    + STOP_NOTE
+    + " "
+    + MERGE_NOTE
+    + " Each applied item counts against the hourly write limit; a dry run counts once. "
+    + WRITE_NOTE,
+    access=Access.FULL,
+    annotations=DESTROYS,
+    write_cost=lambda args: 1 if args.get("dry_run") else len(args.get("updates") or []),
+)
+async def stock_entries_bulk_update(
+    updates: Annotated[list[EntryDue], Field(min_length=1, max_length=BATCH_MAX)],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    seen: set[int] = set()
+    for u in updates:
+        require(u.entry_id not in seen, f"entry {u.entry_id} appears twice")
+        seen.add(u.entry_id)
+    dues = [_due(u.best_before_date) for u in updates]
+    first = {u.entry_id: await _entry(u.entry_id) for u in updates}  # all, before any write
+    if dry_run:
+        return {"dry_run": True, "items": await _simulate(updates, dues, first)}
+    products = await names("products")
+    done: list[dict[str, Any]] = []
+    for n, (u, due) in enumerate(zip(updates, dues, strict=True)):
+        pid = int(first[u.entry_id]["product_id"])
+        item: dict[str, Any] = {"entry_id": u.entry_id, "product": products.get(pid), "to": due}
+        try:
+            try:
+                e = await _entry(u.entry_id)
+            except ToolInputError:
+                raise ToolInputError(
+                    f"stock entry {u.entry_id} no longer exists; an earlier item may have "
+                    "merged it into another entry"
+                ) from None
+            if e.get("best_before_date") == due:
+                done.append(item | {"status": "unchanged"})
+                continue
+            edit = await _edit(e, {"best_before_date": due}, await _product_entries(pid))
+        except (GrocyRejected, WriteOutcomeUnknown, ToolInputError) as exc:
+            raise stopped(done, n, len(updates), exc) from exc
+        done.append(
+            item
+            | {"from": e.get("best_before_date"), "status": "applied"}
+            | {k: edit[k] for k in ("transaction_id", "undoable", "merged_into")}
+        )
+    return {"applied": done}

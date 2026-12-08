@@ -108,9 +108,10 @@ behaviour, that a merged edit cannot be undone, and the untrusted-content note.
   unchanged, each with its current and requested date
 
 #### Scenario: Dry run predicts a merge
-- **WHEN** a dry run sets entry A to the due date of an otherwise identical entry B of the
-  same product, and a later item names A
-- **THEN** the first item is `would_merge` naming B, and the later item is `would_fail`
+- **WHEN** a dry run sets entry B to the due date of an otherwise identical entry A of the
+  same product with a lower id, and a later item names A
+- **THEN** the first item is `would_merge` naming A, and the later item is `would_fail`,
+  because Grocy keeps B and deletes A
 
 #### Scenario: Dry run counts once
 - **WHEN** a token with a limit of 3 writes per hour sends a dry run of 10 items
@@ -131,9 +132,9 @@ behaviour, that a merged edit cannot be undone, and the untrusted-content note.
 - **THEN** the first item is reported `unchanged` and no PUT is sent for it
 
 #### Scenario: Entry merged away by an earlier item
-- **WHEN** a batch first sets entry A to a date that merges it into entry B, and then names A
-  again
-- **THEN** the first item is applied with `merged_into` B, and the call stops at the second
+- **WHEN** a batch first sets entry B to a date that merges entry A (lower id) into it, and a
+  later item names A
+- **THEN** the first item is applied with `merged_into` B, and the call stops at the later
   item, reporting that entry A no longer exists
 
 #### Scenario: Unknown id in the batch

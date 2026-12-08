@@ -695,3 +695,112 @@ async def test_stock_entry_update_rechecks_before_writing(
     msg = await h.error("stock_entry_update", entry_id=1, best_before_date="2027-01-01")
     assert "changed since it was checked" in msg and "read it again" in msg
     assert fake.count("PUT", "/stock/entry") == 0
+
+
+# ---------------------------------------------------------------- stock_entries_bulk_update
+
+THREE = [
+    {"entry_id": 1, "best_before_date": "2027-01-01"},
+    {"entry_id": 2, "best_before_date": "2027-02-01"},
+    {"entry_id": 3, "best_before_date": "never"},
+]
+
+
+async def test_bulk_dry_run_writes_nothing(h: Harness, fake: FakeGrocy) -> None:
+    updates = [dict(THREE[0]), {"entry_id": 2, "best_before_date": "2026-11-01"}, dict(THREE[2])]
+    out = await h.call("stock_entries_bulk_update", updates=updates, dry_run=True)
+    assert out["dry_run"] is True
+    assert [(i["entry_id"], i["from"], i["to"], i["status"]) for i in out["items"]] == [
+        (1, "2026-10-22", "2027-01-01", "would_change"),
+        (2, "2026-11-01", "2026-11-01", "unchanged"),
+        (3, "2027-06-01", "2999-12-31", "would_change"),
+    ]
+    assert out["items"][0]["product"] == {"id": 1, "name": "Milk"}
+    assert all(m == "GET" for m, _ in fake.requests)
+
+
+async def test_bulk_dry_run_predicts_merges(h: Harness, fake: FakeGrocy) -> None:
+    b = sibling(fake)  # Milk like entry 1 (A), due 2026-11-05, higher id
+    updates = [
+        {"entry_id": b["id"], "best_before_date": "2026-10-22"},
+        {"entry_id": 1, "best_before_date": "2027-01-01"},
+    ]
+    out = await h.call("stock_entries_bulk_update", updates=updates, dry_run=True)
+    first, second = out["items"]
+    assert (first["status"], first["merge_with"], first["merged_into"]) == (
+        "would_merge",
+        [1],
+        b["id"],
+    )
+    assert second["status"] == "would_fail" and "item 0" in second["reason"]
+    assert all(m == "GET" for m, _ in fake.requests)
+
+
+async def test_bulk_dry_run_counts_once(make_harness: Any, fake: FakeGrocy) -> None:
+    h = await make_harness(max_writes=3)
+    for n in range(7):
+        sibling(fake, best_before_date=f"2027-01-{n + 10:02d}")
+    updates = [{"entry_id": e["id"], "best_before_date": "never"} for e in fake.db["stock"]]
+    assert len(updates) == 10
+    await h.call("stock_entries_bulk_update", as_="admin", updates=updates, dry_run=True)
+    await h.call("stock_entries_bulk_update", as_="admin", updates=updates[:2])
+    assert "write limit" in await h.error(
+        "stock_entries_bulk_update", as_="admin", updates=updates[2:3]
+    )
+
+
+async def test_bulk_apply(h: Harness, fake: FakeGrocy) -> None:
+    before = {e["id"]: dict(e) for e in fake.db["stock"]}
+    out = await h.call("stock_entries_bulk_update", updates=THREE)
+    assert [(i["entry_id"], i["status"]) for i in out["applied"]] == [
+        (1, "applied"),
+        (2, "applied"),
+        (3, "applied"),
+    ]
+    assert all(i["transaction_id"] and i["undoable"] for i in out["applied"])
+    for e, u in zip(fake.db["stock"], ["2027-01-01", "2027-02-01", "2999-12-31"], strict=True):
+        assert e == dict(before[e["id"]], best_before_date=u)
+
+
+async def test_bulk_stops_at_a_timeout_and_runs_again_safely(
+    h: Harness, fake: FakeGrocy, no_sleep: None
+) -> None:
+    fake.fail("PUT", "/stock/entry/2", "read_timeout")
+    msg = await h.error("stock_entries_bulk_update", updates=THREE)
+    assert "applied 1 of 3 items; item 1 may or may not have been applied" in msg
+    assert "items 2 to 2 were not tried" in msg
+    assert fake.count("PUT", "/stock/entry/2") == 1 and fake.count("PUT", "/stock/entry/3") == 0
+    out = await h.call("stock_entries_bulk_update", updates=THREE)
+    # The fake applied the timed-out PUT, so both first items are already done.
+    assert [i["status"] for i in out["applied"]] == ["unchanged", "unchanged", "applied"]
+    assert fake.count("PUT", "/stock/entry/1") == 1 and fake.count("PUT", "/stock/entry/2") == 1
+
+
+async def test_bulk_stops_at_an_entry_an_earlier_item_merged_away(
+    h: Harness, fake: FakeGrocy
+) -> None:
+    b = sibling(fake)
+    updates = [
+        {"entry_id": b["id"], "best_before_date": "2026-10-22"},  # entry 1 merges into it
+        {"entry_id": 1, "best_before_date": "2027-01-01"},
+    ]
+    msg = await h.error("stock_entries_bulk_update", updates=updates)
+    assert "applied 1 of 2 items; item 1 failed" in msg and "stock entry 1 no longer exists" in msg
+    assert f"'merged_into': {{'id': {b['id']}, 'amount': 5}}" in msg
+    assert fake.count("PUT", "/stock/entry/1") == 0
+
+
+async def test_bulk_refusals(h: Harness, fake: FakeGrocy) -> None:
+    sent = len(fake.requests)
+    many = [{"entry_id": n, "best_before_date": "never"} for n in range(1, 52)]
+    assert "at most 50" in await h.error("stock_entries_bulk_update", updates=many)
+    twice = [THREE[0], dict(THREE[0], best_before_date="never")]
+    assert "entry 1 appears twice" in await h.error("stock_entries_bulk_update", updates=twice)
+    bad = [{"entry_id": 1, "best_before_date": "2027-02-30"}]
+    assert "not a date" in await h.error("stock_entries_bulk_update", updates=bad)
+    assert len(fake.requests) == sent
+    unknown = [THREE[0], {"entry_id": 99, "best_before_date": "never"}]
+    assert "no stock entry with id 99" in await h.error(
+        "stock_entries_bulk_update", updates=unknown
+    )
+    assert fake.count("PUT", "/stock/entry") == 0

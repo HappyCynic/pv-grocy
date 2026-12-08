@@ -53,11 +53,11 @@
 
 ## 5. `stock_entries_bulk_update`
 
-- [ ] 5.1 Write tests for every batch scenario in the `stock-writes` delta: dry run, dry run
+- [x] 5.1 Write tests for every batch scenario in the `stock-writes` delta: dry run, dry run
   predicting a merge, dry run counting once, apply, second item times out (one PUT sent for
   it, none for the third), run again after a partial failure, entry merged away by an
   earlier item, unknown id, 51 items and a duplicate id, plus write-limit counting per item
-- [ ] 5.2 Implement `stock_entries_bulk_update` in `src/pv_grocy/writes/stock.py`, reusing
+- [x] 5.2 Implement `stock_entries_bulk_update` in `src/pv_grocy/writes/stock.py`, reusing
   the batch stop/report helper from `writes/workflows.py`, with `write_cost` = number of
   items (1 for a dry run) and a description stating the cap, `STOP_NOTE`, the merge note and
   `WRITE_NOTE`, and verify the 5.1 tests pass

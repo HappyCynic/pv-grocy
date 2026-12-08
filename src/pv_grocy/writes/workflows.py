@@ -44,7 +44,7 @@ class ReconcileAction(BaseModel):
         return self
 
 
-def _stopped(done: list[dict[str, Any]], n: int, total: int, exc: Exception) -> PartialWrite:
+def stopped(done: list[dict[str, Any]], n: int, total: int, exc: Exception) -> PartialWrite:
     state = "may or may not have been applied" if isinstance(exc, WriteOutcomeUnknown) else "failed"
     rest = f"; items {n + 1} to {total - 1} were not tried" if n + 1 < total else ""
     return PartialWrite(
@@ -79,7 +79,7 @@ async def workflow_stock_intake_apply(
         try:
             rows = await writer().post(f"/stock/products/{i.product_id}/add", body)
         except (GrocyRejected, WriteOutcomeUnknown, ToolInputError) as exc:
-            raise _stopped(done, n, len(items), exc) from exc
+            raise stopped(done, n, len(items), exc) from exc
         tx = sorted({r.get("transaction_id") for r in rows or [] if r.get("transaction_id")})
         done.append(
             {
@@ -111,6 +111,6 @@ async def workflow_shopping_reconcile_apply(
             else:
                 await writer().put(f"/objects/shopping_list/{a.item_id}", {"amount": a.amount})
         except (GrocyRejected, WriteOutcomeUnknown, ToolInputError) as exc:
-            raise _stopped(done, n, len(actions), exc) from exc
+            raise stopped(done, n, len(actions), exc) from exc
         done.append(a.model_dump(exclude_none=True))
     return {"applied": done}
