@@ -20,6 +20,11 @@ STOP_NOTE = (
     "Items are applied in order; on the first failure it stops and reports what was applied, "
     "what failed and what was not tried, so nothing is applied twice."
 )
+DUE_DEFAULT_NOTE = (
+    "Without `best_before_date`, Grocy books today plus the product's "
+    "`default_best_before_days` (0 means today, -1 means never); stock_entry_update changes "
+    "the due date of stock already booked."
+)
 
 
 class IntakeItem(BaseModel):
@@ -56,6 +61,8 @@ def stopped(done: list[dict[str, Any]], n: int, total: int, exc: Exception) -> P
     f"Add confirmed items to stock, at most {BATCH_MAX}: the `apply_items` of "
     "workflow_stock_intake_preview after the user confirmed them. Takes product ids only. "
     "Each item is one stock booking with its own transaction_id (stock_undo reverts one). "
+    + DUE_DEFAULT_NOTE
+    + " "
     + STOP_NOTE
     + " "
     + WRITE_NOTE,

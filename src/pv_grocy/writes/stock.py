@@ -31,7 +31,7 @@ from ..tooling import (
 )
 from ..tools.stock import NEVER, TRANSACTION_ID
 from ..tools.workflows import BATCH_MAX
-from .workflows import STOP_NOTE, stopped
+from .workflows import DUE_DEFAULT_NOTE, STOP_NOTE, stopped
 
 TOOLS = ToolGroup()
 
@@ -39,11 +39,6 @@ UNDO_HINT = "Each change returns a transaction_id; stock_undo reverts it."
 TARE_NOTE = (
     "For a product with tare weight handling (stock_product shows it), Grocy expects the "
     "gross weight including the container."
-)
-DUE_DEFAULT_NOTE = (
-    "Without `best_before_date`, Grocy books today plus the product's "
-    "`default_best_before_days` (0 means today, -1 means never); stock_entry_update fixes "
-    "the due date of stock already booked."
 )
 MERGE_NOTE = (
     "If an edit makes the entry identical to another entry of the same product (same due "
@@ -107,8 +102,8 @@ async def _product(ref: Ref) -> dict[str, Any]:
 
 @TOOLS.write(
     "Add stock of a product (e.g. after buying it): `amount` in the product's stock unit, "
-    "optional due date (default: the product's default), price per unit, location (default: "
-    "the product's default location) and store. " + TARE_NOTE + " " + UNDO_HINT + " " + WRITE_NOTE
+    "optional due date, price per unit, location (default: the product's default location) "
+    "and store. " + DUE_DEFAULT_NOTE + " " + TARE_NOTE + " " + UNDO_HINT + " " + WRITE_NOTE
 )
 async def stock_add(
     product: Annotated[Ref, ref_field("product")],
@@ -224,7 +219,14 @@ async def stock_transfer(
 @TOOLS.write(
     "Correct a product's stock to an absolute amount after counting it (an inventory "
     "correction): this replaces the current amount, it does not add to it. Optional due "
-    "date and location apply to any amount added. " + TARE_NOTE + " " + UNDO_HINT + " " + WRITE_NOTE
+    "date and location apply to any amount added. "
+    + DUE_DEFAULT_NOTE
+    + " "
+    + TARE_NOTE
+    + " "
+    + UNDO_HINT
+    + " "
+    + WRITE_NOTE
 )
 async def stock_inventory(
     product: Annotated[Ref, ref_field("product")],

@@ -64,11 +64,11 @@
 
 ## 6. Intake descriptions
 
-- [ ] 6.1 Write a test that `stock_add` without `best_before_date` sends none and the fake
+- [x] 6.1 Write a test that `stock_add` without `best_before_date` sends none and the fake
   books today for a product with `default_best_before_days` 0, and a test that the
   descriptions of `stock_add`, `stock_inventory` and `workflow_stock_intake_apply` mention
   `default_best_before_days` and `stock_entry_update`
-- [ ] 6.2 Update those three descriptions and verify the 6.1 tests pass
+- [x] 6.2 Update those three descriptions and verify the 6.1 tests pass
 
 ## 7. Surface, docs and changelog
 

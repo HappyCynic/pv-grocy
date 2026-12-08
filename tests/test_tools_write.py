@@ -51,6 +51,30 @@ async def test_stock_add_consume_and_undo(h: Harness, fake: FakeGrocy) -> None:
     )
 
 
+async def test_stock_add_leaves_the_default_due_date_to_grocy(
+    h: Harness, fake: FakeGrocy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bodies: list[dict[str, Any]] = []
+    add = fake.add
+
+    def spy(pid: int, amount: float, body: dict[str, Any], *args: Any) -> Any:
+        bodies.append(dict(body))
+        return add(pid, amount, body, *args)
+
+    monkeypatch.setattr(fake, "add", spy)
+    await h.call("stock_add", as_="writer", product="Almond milk", amount=1)  # default 0 days
+    assert "best_before_date" not in bodies[0]
+    assert fake.db["stock"][-1]["best_before_date"] == TODAY
+
+
+async def test_intake_descriptions_state_the_default_due_date(h: Harness) -> None:
+    tools = {t.name: t.description or "" for t in await h.mcp.list_tools()}
+    for name in ("stock_add", "stock_inventory", "workflow_stock_intake_apply"):
+        assert "default_best_before_days" in tools[name], name
+        assert "0 means today, -1 means never" in tools[name], name
+        assert "stock_entry_update" in tools[name], name
+
+
 async def test_consume_only_from_a_location(h: Harness) -> None:
     assert "cannot be >" in await h.error(
         "stock_consume", as_="writer", product="Milk", amount=1, location="Pantry"
