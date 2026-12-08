@@ -782,6 +782,7 @@ async def test_bulk_apply(h: Harness, fake: FakeGrocy) -> None:
         (3, "applied"),
     ]
     assert all(i["transaction_id"] and i["undoable"] for i in out["applied"])
+    assert out["applied"][0]["product"] == {"id": 1, "name": "Milk"}
     for e, u in zip(fake.db["stock"], ["2027-01-01", "2027-02-01", "2999-12-31"], strict=True):
         assert e == dict(before[e["id"]], best_before_date=u)
 

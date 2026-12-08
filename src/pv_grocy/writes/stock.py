@@ -485,7 +485,11 @@ async def stock_entries_bulk_update(
     done: list[dict[str, Any]] = []
     for n, (u, due) in enumerate(zip(updates, dues, strict=True)):
         pid = int(first[u.entry_id]["product_id"])
-        item: dict[str, Any] = {"entry_id": u.entry_id, "product": products.get(pid), "to": due}
+        item: dict[str, Any] = {
+            "entry_id": u.entry_id,
+            "product": {"id": pid, "name": products.get(pid)},
+            "to": due,
+        }
         try:
             try:
                 e = await _entry(u.entry_id)
