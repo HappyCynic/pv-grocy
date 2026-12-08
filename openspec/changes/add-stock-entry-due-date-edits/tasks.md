@@ -30,10 +30,10 @@
 
 ## 3. `stock_entries` across products
 
-- [ ] 3.1 Write tests in `tests/test_tools_read.py` for every scenario of the
+- [x] 3.1 Write tests in `tests/test_tools_read.py` for every scenario of the
   `stock-reads` delta (audit by due date, location, one product as before, paging, range the
   wrong way round)
-- [ ] 3.2 Extend `stock_entries` in `src/pv_grocy/tools/stock.py` (optional `product`,
+- [x] 3.2 Extend `stock_entries` in `src/pv_grocy/tools/stock.py` (optional `product`,
   `location`, `due_from`, `due_to`; product id, name and unit per entry; description with
   page size, `PAGING_NOTE`, `2999-12-31` and the edit tools) and verify the 3.1 tests and
   the existing `stock_entries` tests pass

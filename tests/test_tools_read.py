@@ -30,6 +30,84 @@ async def test_stock_due(h: Harness) -> None:
     assert {m["name"] for m in out["missing"]} == {"Eggs"}
 
 
+def _never_expiring_flour(fake: FakeGrocy) -> None:
+    flour = fake.get_row("stock", 3)
+    assert flour is not None
+    fake.db["stock"].append(dict(flour, id=4, best_before_date="2999-12-31", stock_id="s4"))
+
+
+async def test_stock_entries_audit_across_products(h: Harness, fake: FakeGrocy) -> None:
+    _never_expiring_flour(fake)
+    out = await h.call("stock_entries", as_="reader", due_to="2026-12-31")
+    assert [(e["id"], e["product"], e["best_before_date"]) for e in out["entries"]] == [
+        (1, "Milk", "2026-10-22"),
+        (2, "Eggs", "2026-11-01"),
+    ]
+    first = out["entries"][0]
+    assert (first["product_id"], first["unit"], first["location"], first["opened"]) == (
+        1,
+        "Bottle",
+        "Fridge",
+        False,
+    )
+    assert out["total"] == 2 and out["next_offset"] is None
+    later = await h.call("stock_entries", as_="reader", due_from="2027-01-01")
+    assert [e["id"] for e in later["entries"]] == [3, 4]  # never expires: 2999-12-31, last
+    # Nothing is written or printed to list entries.
+    assert all(m == "GET" and "print" not in p for m, p in fake.requests)
+
+
+async def test_stock_entries_by_location(h: Harness) -> None:
+    out = await h.call("stock_entries", as_="reader", location="Pantry")
+    assert [(e["id"], e["location"]) for e in out["entries"]] == [(3, "Pantry")]
+    assert out["location"] == {"id": 2, "name": "Pantry"}
+    assert "no location named" in await h.error("stock_entries", as_="reader", location="Attic")
+
+
+async def test_stock_entries_of_one_product_as_before(h: Harness, fake: FakeGrocy) -> None:
+    out = await h.call("stock_entries", as_="reader", product="Milk")
+    assert out["product_id"] == 1 and out["total"] == 1
+    assert out["entries"] == [
+        {
+            "id": 1,
+            "amount": 2,
+            "best_before_date": "2026-10-22",
+            "purchased_date": "2026-10-15",
+            "price": 1.2,
+            "note": None,
+            "location": "Fridge",
+            "opened": False,
+            "product_id": 1,
+            "product": "Milk",
+            "unit": "Bottle",
+        }
+    ]
+    assert fake.count("GET", "/stock/products/1/entries") == 1
+    none = await h.call("stock_entries", as_="reader", product="Milk", due_from="2026-11-01")
+    assert none["entries"] == [] and none["total"] == 0
+    assert (await h.call("stock_entries", as_="reader", product="Milk", location=2))["total"] == 0
+
+
+async def test_stock_entries_pages_across_products(h: Harness, fake: FakeGrocy) -> None:
+    fake.db["stock"][0]["amount"] = 0  # used up: Grocy deletes it, so it is not listed
+    fake.db["stock"].append(dict(fake.db["stock"][1], id=4, stock_id="s4"))
+    out = await h.call("stock_entries", as_="reader", limit=2)
+    assert [e["id"] for e in out["entries"]] == [2, 4]  # same due date: by id
+    assert out["total"] == 3 and out["next_offset"] == 2
+    rest = await h.call("stock_entries", as_="reader", limit=2, offset=2)
+    assert [e["id"] for e in rest["entries"]] == [3] and rest["next_offset"] is None
+
+
+async def test_stock_entries_range_the_wrong_way_round(h: Harness, fake: FakeGrocy) -> None:
+    before = len(fake.requests)
+    msg = await h.error("stock_entries", as_="reader", due_from="2027-01-01", due_to="2026-01-01")
+    assert "due_from is after due_to" in msg
+    assert len(fake.requests) == before
+    assert "should match pattern" in await h.error(
+        "stock_entries", as_="reader", due_to="31.12.2026"
+    )
+
+
 async def test_stock_product_entries_search_barcode(h: Harness) -> None:
     p = await h.call("stock_product", as_="reader", product="Milk")
     assert p["amount"] == 2 and p["unit"] == "Bottle" and p["barcodes"] == ["4000000000001"]
