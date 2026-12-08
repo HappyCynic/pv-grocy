@@ -440,6 +440,9 @@ class FakeGrocy:
     printed: list[str] = field(default_factory=list)
     label_printer: bool = True
     undo: dict[str, list[tuple[int, float, bool]]] = field(default_factory=dict)
+    # Grocy's userfield_values: (entity, object id) -> {field name: value}. Stock entries
+    # use their stock_id as the object id.
+    userfield_values: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
 
     # ------------------------------------------------------------------ plumbing
 
@@ -729,17 +732,22 @@ class FakeGrocy:
         return [old, new]
 
     def compact(self, pid: int) -> None:
-        """Grocy's CompactStockEntries: identical entries become one, the highest id."""
-        if any(u.get("entity") == "stock" for u in self.db["userfields"]):
-            return
+        """Grocy's CompactStockEntries: identical entries become one, the highest id.
+        Like the stock_splits view, it groups by IFNULL(note, '') and leaves out entries
+        with a non-empty stock userfield value."""
         groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
         for e in self.db["stock"]:
             if (
                 e["product_id"] == pid
                 and e["amount"] > 0
                 and not str(e["stock_id"]).startswith("x")
+                and not any(
+                    v not in (None, "")
+                    for v in self.userfield_values.get(("stock", str(e["stock_id"])), {}).values()
+                )
             ):
-                groups.setdefault(tuple(e.get(k) for k in COMPACT_KEYS), []).append(e)
+                key = tuple(e.get(k) for k in COMPACT_KEYS if k != "note") + (e.get("note") or "",)
+                groups.setdefault(key, []).append(e)
         for rows in groups.values():
             if len(rows) > 1:
                 keep = max(rows, key=lambda r: r["id"])
@@ -945,6 +953,13 @@ class FakeGrocy:
             return {"timezone": "America/Chicago", "time_local": NOW}
         if path == "/users":
             return copy.deepcopy(self.db["users"])
+        if parts[0] == "userfields" and len(parts) == 3 and method == "GET":
+            values = self.userfield_values.get((parts[1], parts[2]), {})
+            return {
+                u["name"]: values.get(u["name"])
+                for u in self.db["userfields"]
+                if u.get("entity") == parts[1]
+            }
         # ---- stock
         if path == "/stock":
             pids = sorted({e["product_id"] for e in self.db["stock"] if e["amount"] > 0})

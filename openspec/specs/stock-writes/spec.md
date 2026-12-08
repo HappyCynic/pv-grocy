@@ -58,7 +58,9 @@ edit cannot be undone, and SHALL include the untrusted-content note every write 
 ### Requirement: Entry edits that merge entries are reported
 When an edit by `stock_entry_update` or `stock_entries_bulk_update` makes the entry
 identical to another entry of the same product (due date, purchase date, price, opened
-state, opened date, location, store and note), Grocy merges them. The tools SHALL NOT refuse
+state, opened date, location, store and note, where an empty note equals no note), Grocy
+merges them, unless either entry's `stock_id` starts with `x` or either entry has a
+non-empty value for a stock userfield. The tools SHALL NOT refuse
 such an edit. After each PUT they SHALL read the entry again and, if Grocy merged it, report
 `merged_into` with the id and amount of the entry that remains and `undoable` false. An
 edit that did not merge SHALL report `undoable` true and its `transaction_id`.
@@ -68,6 +70,16 @@ edit that did not merge SHALL report `undoable` true and its `transaction_id`.
   and both have the same purchase date, price, location, store, note and opened state
 - **THEN** the edit is applied, the result reports `merged_into` B with 5 units and
   `undoable` false, and the product's total amount is unchanged
+
+#### Scenario: Stock userfield defined, no values
+- **WHEN** a userfield is defined for `stock` but neither entry has a value for it, and entry
+  A gets the due date of the otherwise identical entry B
+- **THEN** a dry run reports `would_merge` and the edit reports `merged_into` B
+
+#### Scenario: Entry with a stock userfield value
+- **WHEN** entry B has a non-empty value for a stock userfield and entry A gets B's due date
+- **THEN** a dry run reports `would_change` and the edit is applied without a merge, with
+  `undoable` true
 
 ### Requirement: Entry edits re-check the entry before writing
 Immediately before each PUT, `stock_entry_update` and `stock_entries_bulk_update` SHALL read
@@ -98,7 +110,9 @@ already has the requested date. On the first failure, including an entry that an
 item merged away, it SHALL stop and report which items were applied (with their
 `transaction_id`s), which item failed and whether it may have been applied, and which items
 were not tried. Its description SHALL state the cap of 50, the stop-at-first-failure
-behaviour, that a merged edit cannot be undone, and the untrusted-content note.
+behaviour, that a merged edit cannot be undone, that before sending a batch again the items
+whose `merged_into` names another entry must be dropped or pointed at that entry, and the
+untrusted-content note.
 
 #### Scenario: Dry run
 - **WHEN** `stock_entries_bulk_update` is called with `dry_run` true for three entries, one
@@ -135,6 +149,11 @@ behaviour, that a merged edit cannot be undone, and the untrusted-content note.
   later item names A
 - **THEN** the first item is applied with `merged_into` B, and the call stops at the later
   item, reporting that entry A no longer exists
+
+#### Scenario: Run again after a merge
+- **WHEN** that batch is sent again unchanged, with or without `dry_run`
+- **THEN** the call fails naming entry A and nothing is sent; without the item naming A it
+  reports the first item `unchanged`
 
 #### Scenario: Unknown id in the batch
 - **WHEN** one of the batch's entry ids does not exist

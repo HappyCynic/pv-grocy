@@ -17,7 +17,9 @@ each version.
 - `stock_entries_bulk_update` (`full` access): set the due dates of up to 50 stock entries,
   with `dry_run` to preview each item (would change, would merge, unchanged, would fail).
   It stops at the first failure, and entries already at the requested date are skipped, so
-  a batch can be sent again safely. A dry run counts as one write against the hourly limit.
+  a batch can be sent again safely once items whose entry was merged into another are
+  dropped. The preview predicts merges as Grocy does, including when stock userfields are
+  defined. A dry run counts as one write against the hourly limit.
 
 ### Changed
 

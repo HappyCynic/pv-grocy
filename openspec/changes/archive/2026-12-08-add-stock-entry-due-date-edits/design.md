@@ -37,8 +37,10 @@ The maintainer checked these points against the demo Grocy 4.7.1
   restore `shopping_location_id`; the tools never change the store.
 - **Compaction.** After every edit Grocy runs `CompactStockEntries` for the product. It
   merges all entries that are now identical in due date, purchase date, price, open,
-  opened_date, location, store and note, whose `stock_id` does not start with `x` and that
-  have no stock userfields. It keeps the highest id with the summed amount and deletes the
+  opened_date, location, store and note (`IFNULL(note, '')`, so an empty note equals no
+  note), whose `stock_id` does not start with `x` and that have no non-empty value for a
+  stock userfield (`userfield_values.object_id` = the entry's `stock_id`; corrected in
+  review of #35, an earlier draft said "no stock userfields defined"). It keeps the highest id with the summed amount and deletes the
   others. The total amount is preserved, but undoing that edit then fails
   (`400 Booking does not exist or was already undone`).
 - Adding stock without a `best_before_date` books Grocy's today plus the product's
@@ -99,8 +101,10 @@ The maintainer checked these points against the demo Grocy 4.7.1
 - **Merge prediction and report:** before the PUT, the product's other entries are read
   (`GET /objects/stock?query[]=product_id=…`). An entry merges with the edited one when, after
   the edit, all of due date, purchase date, price, open, opened_date, location, store and note
-  are equal, neither `stock_id` starts with `x`, and no userfield is defined for `stock`
-  (`GET /objects/userfields?query[]=entity=stock`; with one defined, no merge is predicted).
+  are equal (an empty note counts as none), neither `stock_id` starts with `x`, and neither
+  entry has a non-empty stock userfield value. Values are read with
+  `GET /userfields/stock/{stock_id}` per entry, only when a userfield is defined for `stock`
+  (`GET /objects/userfields?query[]=entity=stock`).
   After the PUT the entry is read again: if it is gone (`null`) or its amount grew, Grocy
   merged it. `merged_into` is then `{id, amount}` of the remaining entry (the highest id of
   the group) and `undoable` is false; otherwise `merged_into` is null and `undoable` true.

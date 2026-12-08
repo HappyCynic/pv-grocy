@@ -65,7 +65,8 @@ ENTRY_SENT = (
     "shopping_location_id",
     "note",
 )
-# Grocy merges entries of a product that are equal in all of these (its stock_splits view).
+# Grocy merges entries of a product that are equal in all of these and in the note (its
+# stock_splits view).
 MERGE_KEYS = (
     "best_before_date",
     "purchased_date",
@@ -73,7 +74,6 @@ MERGE_KEYS = (
     "opened_date",
     "location_id",
     "shopping_location_id",
-    "note",
 )
 
 
@@ -292,7 +292,8 @@ async def _product_entries(product_id: int) -> list[dict[str, Any]]:
 
 
 def _merge_key(e: dict[str, Any]) -> tuple[Any, ...]:
-    return (flag(e.get("open")), *(e.get(k) for k in MERGE_KEYS))
+    # Grocy groups by IFNULL(note, ''): an empty note and no note are the same.
+    return (flag(e.get("open")), *(e.get(k) for k in MERGE_KEYS), e.get("note") or None)
 
 
 def _mergeable(e: dict[str, Any]) -> bool:
@@ -396,8 +397,13 @@ async def _simulate(
     for pid in sorted({int(e["product_id"]) for e in first.values()}):
         stock |= {int(r["id"]): dict(r) for r in await _product_entries(pid)}
     stock |= {i: dict(e) for i, e in first.items() if i not in stock}
-    # Grocy does not merge entries of a product while stock has userfields.
-    merges = not await grocy().objects("userfields", query=["entity=stock"])
+    # Grocy leaves out of the merge each entry with a non-empty stock userfield value.
+    held: set[int] = set()
+    if await grocy().objects("userfields", query=["entity=stock"]):
+        for i, r in stock.items():
+            values = await grocy().get(f"/userfields/stock/{r.get('stock_id')}") or {}
+            if any(v not in (None, "") for v in values.values()):
+                held.add(i)
     products = await names("products")
     gone: dict[int, int] = {}  # entry id -> the item that would merge it away
     items = []
@@ -426,10 +432,10 @@ async def _simulate(
         group = [
             r
             for r in stock.values()
-            if merges
-            and int(r["product_id"]) == pid
+            if int(r["product_id"]) == pid
             and _mergeable(r)
             and _mergeable(e)
+            and not {int(r["id"]), u.entry_id} & held
             and _merge_key(r) == _merge_key(e)
         ]
         if len(group) < 2:
@@ -458,7 +464,9 @@ async def _simulate(
     "would_change, would_merge (with the entries it would merge with), unchanged, or "
     "would_fail (an earlier item would merge the entry away). Every id is checked before the "
     "first change. An entry already at the requested date is reported unchanged and not "
-    "sent, so the same batch can be sent again safely. Each entry is read again just before "
+    "sent, so a batch can be sent again safely. Before sending it again, drop each item whose "
+    "merged_into names another entry, or point it at that entry: its own entry no longer "
+    "exists, and a batch that names it is refused as a whole. Each entry is read again just before "
     "its change; if it changed meanwhile, the batch stops there. "
     + STOP_NOTE
     + " "

@@ -594,14 +594,32 @@ async def test_fake_does_not_compact_entries_that_differ(fake: FakeGrocy, case: 
         "other_store": {"shopping_location_id": 1},
         "other_note": {"note": "gift"},
     }[case]
-    if case == "stock_userfield":
-        fake.db["userfields"].append({"id": 1, "entity": "stock", "name": "batch"})
     sib = sibling(fake, **changes)
+    if case == "stock_userfield":  # Grocy leaves out entries with a stock userfield value
+        fake.db["userfields"].append({"id": 1, "entity": "stock", "name": "batch"})
+        fake.userfield_values[("stock", sib["stock_id"])] = {"batch": "L42"}
     async with _grocy(fake) as c:
         e = (await c.get("/stock/entry/1")).json()
         await c.put("/stock/entry/1", json=_full_body(e, best_before_date="2026-11-05"))
         assert (await c.get("/stock/entry/1")).json()["amount"] == 2
         assert (await c.get(f"/stock/entry/{sib['id']}")).json()["amount"] == 3
+
+
+@pytest.mark.parametrize("case", ["userfield_without_values", "empty_value", "empty_note"])
+async def test_fake_compacts_entries_grocy_treats_as_identical(fake: FakeGrocy, case: str) -> None:
+    sib = sibling(fake, note="" if case == "empty_note" else None)  # entry 1's note is null
+    if case != "empty_note":  # a stock userfield exists, but these entries have no value
+        fake.db["userfields"].append({"id": 1, "entity": "stock", "name": "batch"})
+    if case == "empty_value":
+        fake.userfield_values[("stock", sib["stock_id"])] = {"batch": ""}
+    async with _grocy(fake) as c:
+        assert (await c.get(f"/userfields/stock/{sib['stock_id']}")).json() == (
+            {} if case == "empty_note" else {"batch": "" if case == "empty_value" else None}
+        )
+        e = (await c.get("/stock/entry/1")).json()
+        await c.put("/stock/entry/1", json=_full_body(e, best_before_date="2026-11-05"))
+        assert (await c.get("/stock/entry/1")).json() is None
+        assert (await c.get(f"/stock/entry/{sib['id']}")).json()["amount"] == 5
 
 
 @pytest.mark.parametrize(
@@ -760,6 +778,27 @@ async def test_bulk_dry_run_predicts_merges(h: Harness, fake: FakeGrocy) -> None
     assert all(m == "GET" for m, _ in fake.requests)
 
 
+@pytest.mark.parametrize("case", ["userfield_without_values", "empty_note", "userfield_value"])
+async def test_bulk_dry_run_predicts_merges_as_grocy_does(
+    h: Harness, fake: FakeGrocy, case: str
+) -> None:
+    b = sibling(fake, note="" if case == "empty_note" else None)  # entry 1's note is null
+    if case != "empty_note":
+        fake.db["userfields"].append({"id": 1, "entity": "stock", "name": "batch"})
+    if case == "userfield_value":
+        fake.userfield_values[("stock", b["stock_id"])] = {"batch": "L42"}
+    updates = [{"entry_id": 1, "best_before_date": "2026-11-05"}]
+    preview = await h.call("stock_entries_bulk_update", updates=updates, dry_run=True)
+    out = await h.call("stock_entries_bulk_update", updates=updates)
+    if case == "userfield_value":
+        assert preview["items"][0]["status"] == "would_change"
+        assert out["applied"][0]["undoable"] is True
+    else:
+        assert preview["items"][0]["status"] == "would_merge"
+        assert preview["items"][0]["merged_into"] == b["id"]
+        assert out["applied"][0]["merged_into"] == {"id": b["id"], "amount": 5}
+
+
 async def test_bulk_dry_run_counts_once(make_harness: Any, fake: FakeGrocy) -> None:
     h = await make_harness(max_writes=3)
     for n in range(7):
@@ -813,6 +852,20 @@ async def test_bulk_stops_at_an_entry_an_earlier_item_merged_away(
     assert "applied 1 of 2 items; item 1 failed" in msg and "stock entry 1 no longer exists" in msg
     assert f"'merged_into': {{'id': {b['id']}, 'amount': 5}}" in msg
     assert fake.count("PUT", "/stock/entry/1") == 0
+    # Sent again unchanged, the batch is refused as a whole, as its description says.
+    sent = fake.count("PUT", "/stock/entry/")
+    assert "no stock entry with id 1" in await h.error(
+        "stock_entries_bulk_update", updates=updates, dry_run=True
+    )
+    assert "no stock entry with id 1" in await h.error("stock_entries_bulk_update", updates=updates)
+    assert fake.count("PUT", "/stock/entry/") == sent
+    out = await h.call("stock_entries_bulk_update", updates=updates[:1])
+    assert out["applied"][0]["status"] == "unchanged"
+    tools = {t.name: t.description or "" for t in await h.mcp.list_tools()}
+    assert (
+        "drop each item whose merged_into names another entry"
+        in (tools["stock_entries_bulk_update"])
+    )
 
 
 async def test_bulk_refusals(h: Harness, fake: FakeGrocy) -> None:
