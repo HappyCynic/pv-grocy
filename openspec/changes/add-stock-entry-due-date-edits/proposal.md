@@ -16,19 +16,26 @@ also takes one `stock_entries` call per product today.
 
 ## What Changes
 
-- **New write tool `stock_entry_update`** (`write` level). It takes one stock entry by id and
+- **New write tool `stock_entry_update`** (`full` level). It takes one stock entry by id and
   sets its due date (a `YYYY-MM-DD` date, or `"never"` for Grocy's never-expires date
   `2999-12-31`) and/or its note. It keeps amount, location, opened state, purchase date,
   price and store unchanged by sending each one back as it was. It returns the entry before
   and after the edit, and the journal `transaction_id` that `stock_undo` reverts.
-- **New write tool `stock_entries_bulk_update`** (`write` level). It sets due dates on up to
+- **Merges are allowed and reported.** After every edit Grocy merges entries of the product
+  that have become identical (same due date, purchase date, price, opened state, location,
+  store and note) into the one with the highest id, and deletes the others. Such an edit
+  cannot be undone. The tools predict a merge before the PUT, check after it, and report
+  `merged_into` (the entry that remains, with its amount) and `undoable: false`. Their
+  descriptions say so.
+- **New write tool `stock_entries_bulk_update`** (`full` level). It sets due dates on up to
   50 stock entries (`BATCH_MAX`, as the other batch tools) by id, with `dry_run` to preview
-  the changes without writing. It follows the batch rules of ADR-0003: every id is checked
-  before the first write, and items are applied in order. On the first failure it stops and
-  reports what was applied, what failed and what was not tried. An entry that already has
-  the requested date is reported `unchanged` and not sent, so running a batch again after a
-  partial failure changes nothing twice. Each item counts against the token's hourly write
-  limit.
+  the changes without writing. Every id is checked before the first write, and items are
+  applied in order. On the first failure it stops and reports what was applied, what failed
+  and what was not tried. An entry that already has the requested date is reported
+  `unchanged` and not sent, so running a batch again after a partial failure changes nothing
+  twice. The dry run reports each item as `would_change`, `would_merge` (naming the entry),
+  `unchanged`, or `would_fail` when an earlier item would merge it away. Each applied item
+  counts against the token's hourly write limit; a dry run counts once.
 - **`stock_entries` lists across products** (read, backward compatible). `product` becomes
   optional and three filters are added: `location`, `due_from` and `due_to`. Without
   `product` the tool lists every stock entry, oldest due first, with product id and name, so
@@ -38,10 +45,9 @@ also takes one `stock_entries` call per product today.
   `stock_inventory` and `workflow_stock_intake_apply` describe what Grocy does when the due
   date is left out: the product's `default_best_before_days` from today (0 = today, -1 =
   never). The fake Grocy, which currently gives such stock "never", is fixed to match Grocy.
-- **Adds two write tools, both at the `write` level.** Grocy can undo an entry edit through
-  the journal, so they belong with the other reversible stock changes. ADR-0002 is updated
-  first: `write` grows from 37 to 39 tools and the total from 77 to 79. No tool changes level,
-  no `full` tool is added, and `entities.py` is unchanged.
+- **Adds two write tools, both at the `full` level**, because an edit that merges entries
+  cannot be undone. ADR-0002 is updated first: `write` stays at 37, `full` grows from 8 to
+  10 and the total from 77 to 79. No tool changes level, and `entities.py` is unchanged.
 - Not included: editing amount, location, price or opened state of an entry (other stock
   tools cover those), and any consume-and-re-add workaround. The `link_id` argument the issue
   suggests is not a pv-grocy concept: calls are authorised by the bearer token.
@@ -65,9 +71,10 @@ also takes one `stock_entries` call per product today.
   No change to `grocy.py`, `grocy_write.py` (it already has `put`), `entities.py` or
   `server.py`.
 - Grocy API: `GET /stock/entry/{entryId}` (read), `PUT /stock/entry/{entryId}` (write),
-  `GET /objects/stock` with `query[]` filters (read).
-- Tests: `tests/fakegrocy.py` (entry GET/PUT with journal rows and undo; default due date
-  from the product), `tests/test_tools_write.py`, `tests/test_tools_read.py`,
+  `GET /objects/stock` with `query[]` filters (read), `GET /objects/userfields` (read, for
+  the merge rule).
+- Tests: `tests/fakegrocy.py` (entry GET/PUT with journal rows, compaction and undo; default
+  due date from the product), `tests/test_tools_write.py`, `tests/test_tools_read.py`,
   `tests/test_live.py`, `tests/snapshots/tools.json` (updated on purpose).
-- Docs: `docs/adr/0002-opt-in-writes.md` (write list 37 -> 39), `docs/design.md` and
+- Docs: `docs/adr/0002-opt-in-writes.md` (full list 8 -> 10), `docs/design.md` and
   `README.md` (tool counts and stock row), `CHANGELOG.md` (Unreleased).
