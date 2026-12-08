@@ -7,17 +7,30 @@ each version.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08
+
+Maintenance release: dependency updates only, no change in behaviour.
+
 ### Changed
 
-- Release workflow: a release published from GitHub's release form, such as the link in a
-  maintenance pull request, now gets the container image notes added to it, instead of the
-  workflow failing because the release already exists.
+- pyyaml 6.0.3 → 6.0.4 (fixes exponential merge-key expansion; built against libyaml
+  0.2.6).
+- Dev dependencies: ruff 0.17.5 → 0.17.6, types-pyyaml 6.0.12.20261113 →
+  6.0.12.20261122.
+
+### Security
+
+- `pip-audit` of the locked dependencies: no known vulnerabilities.
 
 ## [0.1.1] - 2026-11-30
 
 Maintenance release: dependency updates only, no change in behaviour.
 
 ### Changed
+
+- Release workflow: a release published from GitHub's release form, such as the link in a
+  maintenance pull request, now gets the container image notes added to it, instead of the
+  workflow failing because the release already exists.
 
 - Since 0.1.0 (merged Dependabot updates): container base image Python 3.14 → 3.15
   (`python:3.15-slim-trixie`), starlette 1.9.0 → 1.10.0, opentelemetry-api 1.45.1 →
@@ -56,6 +69,7 @@ Maintenance release: dependency updates only, no change in behaviour.
 - `GET /healthz` (and `?deep=1`, which checks Grocy's version), a JSON audit line per tool
   call on stdout, and a hardened container image (non-root, read-only root filesystem).
 
-[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/HappyCynic/pv-grocy/releases/tag/v0.1.0
