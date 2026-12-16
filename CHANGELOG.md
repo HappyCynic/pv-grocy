@@ -7,6 +7,22 @@ each version.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-15
+
+Maintenance release: dependency updates only, no change in behaviour.
+
+### Changed
+
+- httpx 0.28.1 → 0.29.0 (minimum Python 3.10; exposes `FunctionAuth`).
+- uvicorn 0.54.0 → 0.55.0 (drops Python 3.10; no more ~40 ms keep-alive delay with
+  `--workers` or `--reload` on asyncio; access logs show the raw request path; stricter
+  request and WebSocket handshake handling).
+- CI: astral-sh/setup-uv 10.3.3 → 10.4.0 (#31).
+
+### Security
+
+- `pip-audit` of the locked dependencies: no known vulnerabilities.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
@@ -96,7 +112,8 @@ Maintenance release: dependency updates only, no change in behaviour.
 - `GET /healthz` (and `?deep=1`, which checks Grocy's version), a JSON audit line per tool
   call on stdout, and a hardened container image (non-root, read-only root filesystem).
 
-[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.0...v0.1.1
