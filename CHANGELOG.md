@@ -7,6 +7,19 @@ each version.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-22
+
+Maintenance release: dependency updates only, no change in behaviour.
+
+### Changed
+
+- Dev: types-pyyaml 6.0.12.20261122 → 6.0.12.20261206 (#43).
+- Dev container: docker-outside-of-docker feature 1.10.3 → 1.11.0 (#41).
+
+### Security
+
+- `pip-audit` of the locked dependencies: no known vulnerabilities.
+
 ## [0.2.1] - 2026-12-15
 
 Maintenance release: dependency updates only, no change in behaviour.
@@ -112,7 +125,8 @@ Maintenance release: dependency updates only, no change in behaviour.
 - `GET /healthz` (and `?deep=1`, which checks Grocy's version), a JSON audit line per tool
   call on stdout, and a hardened container image (non-root, read-only root filesystem).
 
-[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.1...v0.1.2
