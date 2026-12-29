@@ -7,6 +7,21 @@ each version.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+
+Maintenance release: dependency updates only, no change in behaviour.
+
+### Changed
+
+- uvicorn 0.55.0 → 0.56.0 (new opt-in `--limit-connection-max-age`; HTTP/2 responses are
+  no longer truncated on shutdown; `--uds` path removed on exit only when it is a socket)
+  (#46).
+- Dev: ruff 0.17.6 → 0.17.7 (#45).
+
+### Security
+
+- `pip-audit` of the locked dependencies: no known vulnerabilities.
+
 ## [0.2.2] - 2026-12-22
 
 Maintenance release: dependency updates only, no change in behaviour.
@@ -125,7 +140,8 @@ Maintenance release: dependency updates only, no change in behaviour.
 - `GET /healthz` (and `?deep=1`, which checks Grocy's version), a JSON audit line per tool
   call on stdout, and a hardened container image (non-root, read-only root filesystem).
 
-[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/HappyCynic/pv-grocy/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/HappyCynic/pv-grocy/compare/v0.1.2...v0.2.0
